@@ -13,12 +13,14 @@
 }
 
 .content {
-  display: grid;
-  grid-template-columns: 1fr 400px;
-  gap: 0;
+  display: flex;
+  flex-direction: column;
   background: #f5f5f5;
   flex: 1;
   overflow: hidden;
+  align-items: center;
+  justify-content: center;
+  padding: 2%;
 }
 
 .upload-section {
@@ -28,17 +30,24 @@
   background: #fff;
   position: relative;
   overflow: hidden;
+  width: min(75vh, 75vw);
+  height: min(75vh, 75vw);
+  aspect-ratio: 1 / 1;
+  border-radius: 8px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
 }
 
 .video-preview {
   width: 100%;
-  background: #000;
   flex: 1;
+  background: #000;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
   min-height: 0;
+  border-radius: 8px 8px 0 0;
+  overflow: hidden;
 }
 
 .preview-video {
@@ -65,10 +74,28 @@
 
 .video-controls {
   display: flex;
-  gap: 10px;
-  padding: 15px 20px;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
   background: #fff;
   border-top: 1px solid #e0e0e0;
+  align-items: center;
+  justify-content: flex-start;
+  border-radius: 0 0 8px 8px;
+  box-sizing: border-box;
+  min-height: fit-content;
+  overflow-y: auto;
+  max-height: 40%;
+}
+
+.video-controls .btn-row {
+  display: flex;
+  flex-direction: row;
+  gap: 15px;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
 }
 
 .btn-new-video {
@@ -505,6 +532,44 @@
   outline: none;
   border-color: #1e3a8a;
   box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.1);
+}
+
+.position-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.position-btn {
+  aspect-ratio: 1;
+  background: #f8f9fa;
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  font-size: 1.5rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  min-height: 50px;
+}
+
+.position-btn:hover:not(:disabled) {
+  background: #1e3a8a;
+  color: white;
+  border-color: #1e3a8a;
+  transform: scale(1.05);
+}
+
+.position-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.position-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 @media (max-width: 1024px) {

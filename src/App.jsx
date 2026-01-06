@@ -1,42 +1,28 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import './App.css';
+import VideoScene from './VideoScene';
 
 function App() {
-  const [videoPath, setVideoPath] = useState(null);
-  const [originalVideoPath, setOriginalVideoPath] = useState(null);
   const [videoUrl, setVideoUrl] = useState(null);
-  const [processing, setProcessing] = useState(false);
-  const [progress, setProgress] = useState({ status: '', percent: 0 });
-  const [isPreviewMode, setIsPreviewMode] = useState(false);
-  const [settings, setSettings] = useState({
-    color: '#00ff00',
-    strength: 30, // 0-100 range (maps to similarity 0.4-0.01, higher = more aggressive keying)
-    edgeBlur: 0 // 0-100 range
-  });
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [backgroundPath, setBackgroundPath] = useState(null);
-  const [backgroundType, setBackgroundType] = useState(null); // 'image' or 'video' or null
-  const [audioMode, setAudioMode] = useState('foreground'); // 'foreground', 'background', 'mix', 'none'
+  const [backgroundImageUrl, setBackgroundImageUrl] = useState(null);
+  const [videoPosition, setVideoPosition] = useState([0, 0, 0]);
+  const [backgroundPosition, setBackgroundPosition] = useState([0, 0, -30]);
+  const [selectedColor, setSelectedColor] = useState('#00ff00');
+  const [enableColorPick, setEnableColorPick] = useState(false); // For re-picking colors
 
-  const videoRef = useRef(null);
-
-  useEffect(() => {
-    // Listen for progress updates
-    if (window.electronAPI) {
-      window.electronAPI.onProcessProgress((data) => {
-        setProgress(data);
-        if (data.status === 'completed' || data.status === 'error') {
-          setProcessing(false);
-        }
-      });
+  const handleSelectBackground = async () => {
+    if (!window.electronAPI) {
+      alert('Electron API not available');
+      return;
     }
 
-    return () => {
-      if (window.electronAPI) {
-        window.electronAPI.removeProcessProgressListener();
-      }
-    };
-  }, []);
+    const filePath = await window.electronAPI.selectImageFile();
+    if (filePath) {
+      const imageUrl = await window.electronAPI.getImageUrl(filePath);
+      setBackgroundImageUrl(imageUrl);
+      setBackgroundPosition([0, 0, -30]); // Reset to default position
+    }
+  };
 
   const handleSelectVideo = async () => {
     if (!window.electronAPI) {
@@ -46,151 +32,16 @@ function App() {
 
     const filePath = await window.electronAPI.selectVideoFile();
     if (filePath) {
-      setVideoPath(filePath);
-      setOriginalVideoPath(filePath);
-      setIsPreviewMode(false);
-      // Get video URL using IPC (which will use the custom protocol)
       const url = await window.electronAPI.getVideoUrl(filePath);
       setVideoUrl(url);
-      
-      // Automatically detect green screen color
-      try {
-        const detectedColor = await window.electronAPI.detectGreenColor(filePath);
-        if (detectedColor) {
-          setSettings(prev => ({
-            ...prev,
-            color: detectedColor
-          }));
-        }
-      } catch (error) {
-        console.error('Error detecting green color:', error);
-        // Continue with default color if detection fails
-      }
+      setVideoPosition([0, 0, 0]); // Reset to center
+      setEnableColorPick(false); // Reset color pick mode
     }
   };
 
-  const processVideoToPath = async (inputPath, outputPath, isPreview = false) => {
-    setProcessing(true);
-    setProgress({ status: 'starting', percent: 0 });
-
-    try {
-      // Convert hex color to 0xRRGGBB format for FFmpeg
-      const hex = settings.color.replace('#', '');
-      const colorValue = `0x${hex}`;
-
-      // Convert strength (0-100) to similarity (0.01-0.4) for FFmpeg
-      // Higher strength = higher similarity = stronger keying
-      // Map: strength 0 -> similarity 0.01, strength 100 -> similarity 0.4
-      const similarity = 0.01 + (settings.strength / 100) * 0.39;
-      
-      // Convert edgeBlur (0-100) to actual blur value (0-10) for FFmpeg
-      const edgeBlur = settings.edgeBlur / 10;
-
-      // Set blend value - lower values work better for chromakey
-      // Blend controls spill suppression, typically 0.1-0.2 works well
-      const blend = 0.1;
-
-      await window.electronAPI.processVideo({
-        inputPath: inputPath,
-        outputPath: outputPath,
-        color: colorValue,
-        similarity: similarity,
-        blend: blend,
-        edgeBlur: edgeBlur,
-        backgroundPath: backgroundPath,
-        backgroundType: backgroundType,
-        audioMode: audioMode
-      });
-
-      // Only update the preview if this is a preview operation
-      // For exports, keep the current preview (if any) to avoid switching back to original
-      if (isPreview) {
-        const processedVideoUrl = await window.electronAPI.getVideoUrl(outputPath);
-        setVideoUrl(processedVideoUrl);
-        setIsPreviewMode(true);
-        
-        // Force video element to reload with the new source
-        setTimeout(() => {
-          if (videoRef.current) {
-            videoRef.current.load();
-          }
-        }, 100);
-      }
-      // For exports, don't change the videoUrl - keep showing the preview if it exists
-    } catch (error) {
-      console.error('Processing error:', error);
-      alert(`Error processing video: ${error.message}`);
-      throw error;
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const handlePreview = async () => {
-    const inputPath = originalVideoPath || videoPath;
-    if (!inputPath || !window.electronAPI) {
-      alert('Please select a video first');
-      return;
-    }
-
-    try {
-      // Get a temporary file path for preview
-      const tempPath = await window.electronAPI.getTempVideoPath();
-      await processVideoToPath(inputPath, tempPath, true);
-    } catch (error) {
-      // Error already handled in processVideoToPath
-    }
-  };
-
-  const handleExport = async () => {
-    const inputPath = originalVideoPath || videoPath;
-    if (!inputPath || !window.electronAPI) {
-      alert('Please select a video first');
-      return;
-    }
-
-    const outputPath = await window.electronAPI.saveVideoFile();
-    if (!outputPath) {
-      return;
-    }
-
-    try {
-      await processVideoToPath(inputPath, outputPath, false);
-      alert('Video exported successfully!');
-    } catch (error) {
-      // Error already handled in processVideoToPath
-    }
-  };
-
-  const handleSettingChange = (key, value) => {
-    setSettings(prev => ({
-      ...prev,
-      [key]: value
-    }));
-  };
-
-  const handleSelectBackground = async (type) => {
-    if (!window.electronAPI) {
-      alert('Electron API not available');
-      return;
-    }
-
-    let filePath;
-    if (type === 'image') {
-      filePath = await window.electronAPI.selectImageFile();
-    } else if (type === 'video') {
-      filePath = await window.electronAPI.selectVideoFile();
-    }
-
-    if (filePath) {
-      setBackgroundPath(filePath);
-      setBackgroundType(type);
-    }
-  };
-
-  const handleRemoveBackground = () => {
-    setBackgroundPath(null);
-    setBackgroundType(null);
+  const handleColorPick = (color) => {
+    setSelectedColor(color);
+    // Don't disable color pick mode automatically - allow re-picking if needed
   };
 
   return (
@@ -199,214 +50,91 @@ function App() {
         <div className="content">
           <div className="upload-section">
             <div className="video-preview">
-              {videoUrl ? (
-                <video
-                  key={videoUrl}
-                  ref={videoRef}
-                  src={videoUrl}
-                  controls
-                  className="preview-video"
+              {(videoUrl || backgroundImageUrl) ? (
+                <VideoScene 
+                  videoUrl={videoUrl} 
+                  backgroundImageUrl={backgroundImageUrl}
+                  keyColor={selectedColor}
+                  onVideoPositionChange={(position) => setVideoPosition(position)}
+                  externalVideoPosition={videoPosition}
+                  onBackgroundPositionChange={(position) => setBackgroundPosition(position)}
+                  externalBackgroundPosition={backgroundPosition}
+                  onColorPick={handleColorPick}
+                  enableColorPick={enableColorPick}
                 />
               ) : (
                 <div className="upload-placeholder">
-                  <div className="upload-icon">📹</div>
-                  <p>No video selected</p>
-                  <button className="btn btn-primary" onClick={handleSelectVideo}>
-                    Select Video File
-                  </button>
+                  <div className="upload-icon">🖼️</div>
+                  <p>First, select a background image</p>
+                  <p style={{ fontSize: '0.9rem', marginTop: '10px', color: '#888' }}>
+                    Then select a video to remove the green screen
+                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginTop: '30px' }}>
+                    <button className="btn btn-primary" onClick={handleSelectBackground}>
+                      📷 Select Background Image
+                    </button>
+                    <button className="btn btn-primary" onClick={handleSelectVideo} disabled={!backgroundImageUrl}>
+                      🎬 Select Video
+                    </button>
+                  </div>
+                  {!backgroundImageUrl && (
+                    <p style={{ fontSize: '0.8rem', marginTop: '15px', color: '#aaa', fontStyle: 'italic' }}>
+                      Please select background image first
+                    </p>
+                  )}
                 </div>
               )}
             </div>
 
-            {videoUrl && (
+            {(videoUrl || backgroundImageUrl) && (
               <div className="video-controls">
-                <button className="btn btn-new-video" onClick={handleSelectVideo}>
-                  <span className="btn-icon">↑</span> New Video
-                </button>
-                <button 
-                  className="btn btn-preview" 
-                  onClick={handlePreview}
-                  disabled={!originalVideoPath || processing}
-                >
-                  {processing && isPreviewMode ? `Previewing... ${progress.percent?.toFixed(0) || 0}%` : 'Preview'}
-                </button>
-                <button 
-                  className="btn btn-export" 
-                  onClick={handleExport}
-                  disabled={!originalVideoPath || processing}
-                >
-                  <span className="btn-icon">↓</span> {processing && !isPreviewMode ? `Exporting... ${progress.percent?.toFixed(0) || 0}%` : 'Export'}
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="settings-section">
-            <div className="chroma-key-header">
-              <span className="checkmark">✓</span>
-              <h2>Chroma key</h2>
-            </div>
-            
-            <div className="setting-group">
-              <label htmlFor="color">
-                <div className="label-with-icon">
-                  <span className="icon-picker">🎨</span>
-                  Color picker
-                </div>
-                <div className="color-picker-container">
-                  <input
-                    type="color"
-                    id="color"
-                    value={settings.color}
-                    onChange={(e) => handleSettingChange('color', e.target.value)}
-                    disabled={processing}
-                    className="color-input"
-                  />
-                  <span className="color-display" style={{ backgroundColor: settings.color }}></span>
-                </div>
-                <span className="setting-hint">*First pick the color of the screen, then adj...</span>
-              </label>
-            </div>
-
-            <div className="setting-group">
-              <label htmlFor="strength">
-                <div className="label-row">
-                  <span>Strength</span>
-                  <span className="value-display">{Math.round(settings.strength)}</span>
-                </div>
-                <input
-                  type="range"
-                  id="strength"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={settings.strength}
-                  onChange={(e) => handleSettingChange('strength', parseInt(e.target.value))}
-                  disabled={processing}
-                  className="slider"
-                />
-              </label>
-            </div>
-
-            <div className="setting-group">
-              <label htmlFor="edgeBlur">
-                <div className="label-row">
-                  <span>Edge Blur</span>
-                  <span className="value-display">{Math.round(settings.edgeBlur)}</span>
-                </div>
-                <input
-                  type="range"
-                  id="edgeBlur"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={settings.edgeBlur}
-                  onChange={(e) => handleSettingChange('edgeBlur', parseInt(e.target.value))}
-                  disabled={processing}
-                  className="slider"
-                />
-              </label>
-            </div>
-
-            <div className="setting-group">
-              <label>
-                <div className="label-with-icon">
-                  <span className="icon-picker">🖼️</span>
-                  Background Replacement
-                </div>
-                <div className="background-controls">
-                  {!backgroundPath ? (
-                    <div className="background-buttons">
-                      <button
-                        className="btn btn-secondary"
-                        onClick={() => handleSelectBackground('image')}
-                        disabled={processing}
-                        style={{ marginBottom: '8px', width: '100%' }}
-                      >
-                        Select Image Background
-                      </button>
-                      <button
-                        className="btn btn-secondary"
-                        onClick={() => handleSelectBackground('video')}
-                        disabled={processing}
-                        style={{ width: '100%' }}
-                      >
-                        Select Video Background
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="background-selected">
-                      <div className="background-info">
-                        <span className="background-type">
-                          {backgroundType === 'image' ? '🖼️' : '🎬'} 
-                          {backgroundType === 'image' ? 'Image' : 'Video'} Background
-                        </span>
-                        <span className="background-filename" title={backgroundPath}>
-                          {backgroundPath.split(/[/\\]/).pop()}
-                        </span>
-                      </div>
-                      <button
-                        className="btn-remove-background"
-                        onClick={handleRemoveBackground}
-                        disabled={processing}
-                      >
-                        Remove
-                      </button>
-                    </div>
+                <div className="btn-row">
+                  <button className="btn btn-primary" onClick={handleSelectBackground}>
+                    📷 Change Background
+                  </button>
+                  <button className="btn btn-primary" onClick={handleSelectVideo}>
+                    🎬 Change Video
+                  </button>
+                  {videoUrl && (
+                    <button 
+                      className="btn btn-primary" 
+                      onClick={() => setEnableColorPick(!enableColorPick)}
+                      style={{ 
+                        background: enableColorPick ? '#e91e63' : 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'
+                      }}
+                    >
+                      {enableColorPick ? '✓ Re-pick Color Mode' : '🎨 Re-pick Color'}
+                    </button>
                   )}
                 </div>
-                <span className="setting-hint">Replace the removed green screen with an image or video</span>
-              </label>
-            </div>
-
-            {(backgroundPath && backgroundType === 'video') && (
-              <div className="setting-group">
-                <label htmlFor="audioMode">
-                  <div className="label-with-icon">
-                    <span className="icon-picker">🔊</span>
-                    Audio Source
-                  </div>
-                  <select
-                    id="audioMode"
-                    value={audioMode}
-                    onChange={(e) => setAudioMode(e.target.value)}
-                    disabled={processing}
-                    className="audio-select"
-                  >
-                    <option value="foreground">Foreground Video Audio</option>
-                    <option value="background">Background Video Audio</option>
-                    <option value="mix">Mix Both Audios</option>
-                    <option value="none">No Audio</option>
-                  </select>
-                  <span className="setting-hint">
-                    {audioMode === 'foreground' && 'Uses audio from the main video'}
-                    {audioMode === 'background' && 'Uses audio from the background video'}
-                    {audioMode === 'mix' && 'Mixes both audio tracks together'}
-                    {audioMode === 'none' && 'Output will have no audio'}
-                  </span>
-                </label>
-              </div>
-            )}
-
-            <button 
-              className="btn-advanced"
-              onClick={() => setShowAdvanced(!showAdvanced)}
-            >
-              <span className="icon-plus">{showAdvanced ? '−' : '+'}</span>
-              Advanced Settings
-            </button>
-
-            {processing && (
-              <div className="progress-info">
-                <p>Status: {progress.status}</p>
-                {progress.percent > 0 && (
-                  <div className="progress-bar">
-                    <div
-                      className="progress-fill"
-                      style={{ width: `${progress.percent}%` }}
-                    />
+                {selectedColor && (
+                  <div style={{ 
+                    display: 'flex', 
+                    alignItems: 'center', 
+                    gap: '10px', 
+                    padding: '8px 15px',
+                    background: '#f0f0f0',
+                    borderRadius: '5px'
+                  }}>
+                    <span style={{ fontSize: '0.85rem', color: '#666', fontWeight: '500' }}>Selected Color:</span>
+                    <div style={{ 
+                      width: '30px', 
+                      height: '30px', 
+                      backgroundColor: selectedColor, 
+                      border: '2px solid #333',
+                      borderRadius: '4px',
+                      boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                    }}></div>
+                    <span style={{ fontSize: '0.85rem', color: '#666', fontFamily: 'monospace' }}>{selectedColor}</span>
                   </div>
                 )}
+                <p style={{ fontSize: '0.85rem', color: '#666', textAlign: 'center', margin: 0, lineHeight: '1.4' }}>
+                  {enableColorPick 
+                    ? '🖱️ Click on any color in the video to change transparency color' 
+                    : videoUrl 
+                      ? '🖱️ Click on the green screen (or any color) to make it transparent • 💡 Drag to position'
+                      : '💡 Drag the image to position it'}
+                </p>
               </div>
             )}
           </div>

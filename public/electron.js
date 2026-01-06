@@ -4,6 +4,11 @@ const fs = require('fs');
 const ffmpeg = require('fluent-ffmpeg');
 const isDev = require('electron-is-dev');
 
+// Enable WebGL for Three.js
+app.commandLine.appendSwitch('enable-webgl');
+app.commandLine.appendSwitch('enable-accelerated-2d-canvas');
+app.commandLine.appendSwitch('ignore-gpu-blacklist');
+
 // Try to set FFmpeg path from ffmpeg-static, fallback to system FFmpeg
 try {
   const ffmpegPath = require('ffmpeg-static');
@@ -48,7 +53,10 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
-      preload: path.join(__dirname, 'preload.js')
+      preload: path.join(__dirname, 'preload.js'),
+      webgl: true,
+      enableWebgl: true,
+      offscreen: false
     }
   });
 
@@ -104,6 +112,33 @@ app.on('ready', () => {
       callback({ error: -2 }); // FILE_NOT_FOUND
     }
   });
+
+  // Register protocol for images
+  protocol.registerFileProtocol('local-image', (request, callback) => {
+    try {
+      // Remove 'local-image://' prefix
+      let filePath = request.url.replace(/^local-image:\/\//, '');
+      
+      // Split by / and decode each segment, then join with path.sep
+      const segments = filePath.split('/').map(segment => decodeURIComponent(segment));
+      const normalizedPath = path.join(...segments);
+      
+      // Verify file exists
+      if (!fs.existsSync(normalizedPath)) {
+        console.error('Image file not found:', normalizedPath);
+        callback({ error: -2 }); // FILE_NOT_FOUND
+        return;
+      }
+      
+      console.log('Loading image from:', normalizedPath);
+      callback({ path: normalizedPath });
+    } catch (error) {
+      console.error('Error in image protocol handler:', error);
+      console.error('Request URL:', request.url);
+      callback({ error: -2 }); // FILE_NOT_FOUND
+    }
+  });
+
   createWindow();
 });
 
@@ -169,6 +204,12 @@ ipcMain.handle('get-video-url', async (event, filePath) => {
   // Use a simpler approach - just use the path directly with minimal encoding
   const encodedPath = filePath.split(path.sep).map(segment => encodeURIComponent(segment)).join('/');
   return `local-video://${encodedPath}`;
+});
+
+ipcMain.handle('get-image-url', async (event, filePath) => {
+  // Return a URL that can be used with the custom protocol
+  const encodedPath = filePath.split(path.sep).map(segment => encodeURIComponent(segment)).join('/');
+  return `local-image://${encodedPath}`;
 });
 
 ipcMain.handle('get-temp-video-path', async () => {
